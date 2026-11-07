@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Choose a new password · Brkeven</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main class="auth">
+  <h1>Choose a new password</h1>
+  <form id="form" novalidate hidden>
+    <label for="password">New password</label>
+    <input id="password" type="password" autocomplete="new-password" minlength="8" required>
+    <label for="again">New password again</label>
+    <input id="again" type="password" autocomplete="new-password" minlength="8" required>
+    <button class="primary" type="submit" id="submit">Save password</button>
+  </form>
+  <p class="message" id="message" role="status">Checking your link…</p>
+</main>
+<script type="module">
+  import { supabase } from "/lib/supabase.js";
+
+  const $ = (id) => document.getElementById(id);
+  const say = (text, kind = "error") => { $("message").textContent = text; $("message").className = `message ${kind}`; };
+
+  // The reset link signs the user in for this one purpose (supabase-js exchanges ?code=... on load).
+  const { data } = await supabase.auth.getSession();
+  if (data.session) {
+    $("form").hidden = false;
+    say("", "");
+  } else {
+    $("message").innerHTML = 'This link has expired or was already used. <a href="/forgot-password/">Ask for a new one</a>.';
+  }
+
+  $("form").onsubmit = async (event) => {
+    event.preventDefault();
+    const password = $("password").value;
+    if (password.length < 8) return say("Use at least 8 characters.");
+    if (password !== $("again").value) return say("The two passwords don’t match.");
+    $("submit").disabled = true;
+    const { error } = await supabase.auth.updateUser({ password });
+    $("submit").disabled = false;
+    if (error?.code === "same_password") return say("That’s your current password. Choose a new one.");
+    if (error?.code === "weak_password") return say("That password is too easy to guess. Try a longer one.");
+    if (error) return say("We couldn’t save it. Please try again.");
+    say("Password saved. Taking you to Brkeven…", "ok");
+    setTimeout(() => location.replace("/create/"), 800);
+  };
+</script>
+</body>
+</html>

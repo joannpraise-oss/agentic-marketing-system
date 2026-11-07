@@ -76,3 +76,26 @@ Assets in a creative test share `test_group_id` and carry `test_mode`:
 - `varied_format`: angle and format both vary, so report results as
   `angle + format`. Never credit a difference to the angle alone, because the
   format may have caused it.
+
+## Deleting an account resets the free quota
+
+**Problem:** the free-image counter lives on `profiles`, which is deleted with the
+account (`ON DELETE CASCADE` from `auth.users`). Someone who deletes their account
+and signs up again with the same email (or the same Google account) starts again
+at 0 of `FREE_IMAGES_PER_USER`.
+
+**Idea:** before an account is deleted, keep its count somewhere that outlives it,
+keyed by a hash of the email rather than the email itself.
+
+- A `deleted_signups (email_hash text PRIMARY KEY, free_images_used integer,
+  deleted_at timestamptz)` table, filled by a `BEFORE DELETE` trigger on
+  `auth.users` (or by the delete-account endpoint, once there is one). Hash the
+  lower-cased, trimmed email with a server-side secret (HMAC), so the table can't
+  be matched against a list of known emails. This is a schema change: write the
+  SQL and get approval before running it against Supabase.
+- `handle_new_user` looks the new email's hash up and starts the profile's
+  `free_images_used` at the saved count.
+- Gmail-style aliases (`name+x@`, dots) still get a fresh count. Normalising them
+  is a separate decision.
+- Matters most once paid plans exist; until then the global and per-user daily
+  caps limit what it can cost.

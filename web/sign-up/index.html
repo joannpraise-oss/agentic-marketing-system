@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create an account · Brkeven</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+</head>
+<body>
+<main class="auth">
+  <h1>Try Brkeven free</h1>
+  <button type="button" class="google" id="google">Continue with Google</button>
+  <div class="divider">or</div>
+  <form id="form" novalidate>
+    <label for="name">Your name <span style="color: var(--muted)">(optional)</span></label>
+    <input id="name" type="text" autocomplete="name" maxlength="100">
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="email" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="new-password" minlength="8" required>
+    <label class="checkbox">
+      <input id="updates" type="checkbox">
+      <span>Email me product updates, including when paid plans launch.</span>
+    </label>
+    <div class="captcha" id="captcha"></div>
+    <button class="primary" type="submit" id="submit">Create account</button>
+  </form>
+  <p class="message" id="message" role="status"></p>
+  <button type="button" id="resend" hidden>Resend confirmation email</button>
+  <div class="links"><a href="/sign-in/">Already have an account? Sign in</a></div>
+</main>
+<script type="module">
+  import { callbackUrl, continueWithGoogle, supabase } from "/lib/supabase.js";
+  import { mountTurnstile } from "/lib/turnstile.js";
+
+  const $ = (id) => document.getElementById(id);
+  const say = (text, kind = "error") => { $("message").textContent = text; $("message").className = `message ${kind}`; };
+
+  const captcha = await mountTurnstile($("captcha"));
+  // Google can't carry the checkbox through its redirect: Google users answer on /welcome/ instead.
+  $("google").onclick = () => continueWithGoogle();
+
+  $("form").onsubmit = async (event) => {
+    event.preventDefault();
+    if ($("password").value.length < 8) return say("Use at least 8 characters for your password.");
+    $("submit").disabled = true;
+    const { error } = await supabase.auth.signUp({
+      email: $("email").value.trim(),
+      password: $("password").value,
+      options: {
+        // Read once by the signup trigger into profiles; unticked unless the user ticks it.
+        data: { name: $("name").value.trim(), marketing_opt_in: $("updates").checked },
+        emailRedirectTo: callbackUrl(),
+        captchaToken: captcha.token(),
+      },
+    });
+    captcha.reset();
+    $("submit").disabled = false;
+    if (error?.code === "weak_password") return say("That password is too easy to guess. Try a longer one.");
+    if (error) return say("We couldn’t create your account. Please try again.");
+    // Same message whether or not the email already had an account, so nobody can probe for accounts.
+    $("form").hidden = true;
+    say("Check your email: we’ve sent a link to confirm your account.", "ok");
+    $("resend").hidden = false;
+  };
+
+  $("resend").onclick = async () => {
+    const { error } = await supabase.auth.resend({
+      type: "signup", email: $("email").value.trim(),
+      options: { emailRedirectTo: callbackUrl(), captchaToken: captcha.token() },
+    });
+    captcha.reset();
+    say(error ? "We couldn’t resend it. Wait a minute and try again." : "Sent again. Check your inbox.", error ? "error" : "ok");
+  };
+</script>
+</body>
+</html>

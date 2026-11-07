@@ -253,6 +253,17 @@ def test_product_photo_goes_to_the_private_bucket(monkeypatch):
     assert kwargs["headers"]["apikey"] == KEY
 
 
+def test_signed_in_users_photo_goes_in_their_folder(monkeypatch):
+    calls = mock_post(monkeypatch)
+
+    path = storage.upload_product_photo(b"jpeg-bytes", owner_id="3f2b8c1e-5d4a-4e6b-9c7d-1a2b3c4d5e6f")
+
+    folder, name = path.split("/")
+    assert folder == "3f2b8c1e-5d4a-4e6b-9c7d-1a2b3c4d5e6f"
+    assert len(name) == len("0" * 32 + ".jpg") and name.endswith(".jpg")
+    assert calls[0][0] == f"https://proj.supabase.co/storage/v1/object/product-photos/{path}"
+
+
 def test_signed_url_lasts_ten_minutes_and_is_absolute(monkeypatch, caplog):
     calls = []
     token_path = "/object/sign/product-photos/abc.jpg?token=SECRET-TOKEN"

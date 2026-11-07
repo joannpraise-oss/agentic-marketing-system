@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from sqlmodel import Session
 
+from core.rate_limit import rate_limit
 from db.database import get_session
 from db.models import AnalysisResult, Campaign
 from schemas.campaign import CampaignInput
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 # Plain `def` (not async): the DB and OpenAI calls are blocking, so FastAPI runs this in its threadpool.
-@router.post("/analyze_campaign")
+@router.post("/analyze_campaign", dependencies=[Depends(rate_limit("analyze"))])
 def analyze_campaign_endpoint(data: CampaignInput, request: Request, session: Session = Depends(get_session)):
     campaign = Campaign(
         spend=data.spend,

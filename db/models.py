@@ -1,5 +1,6 @@
+import uuid
 from decimal import Decimal
-from sqlalchemy import JSON, Column, Numeric, event
+from sqlalchemy import JSON, Column, DateTime, Numeric, event
 from sqlmodel import SQLModel, Field
 from typing import Any, Optional
 from datetime import datetime, timezone
@@ -36,6 +37,8 @@ class AnalysisResult(SQLModel, table=True):
 
 class Asset(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
+    # The Supabase Auth user who made it. NULL for assets made before logins.
+    user_id: Optional[uuid.UUID] = Field(default=None)
     campaign_brief: str
     kind: str  # "image" | "video"
     prompt: str
@@ -66,6 +69,26 @@ class Asset(SQLModel, table=True):
     status: str = Field(default="draft")  # "draft" | "approved" | "archived"
     cost_usd: Decimal = Field(default=Decimal("0"), sa_column=Column(Numeric(10, 4), nullable=False))
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class Profile(SQLModel, table=True):
+    """One row per Supabase Auth user. In Supabase the table, its signup trigger and RLS come from
+    docs/sql/auth.sql, never from create_all (see db.database.SUPABASE_MANAGED_TABLES)."""
+
+    __tablename__ = "profiles"
+
+    user_id: uuid.UUID = Field(primary_key=True)
+    email: str
+    name: Optional[str] = Field(default=None)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc), sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    marketing_opt_in: bool = Field(default=False)
+    marketing_opt_in_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True)))
+    # Free images received, ever. Only goes up (core.quota.record_saved_images); users can't write it.
+    free_images_used: int = Field(default=0)
+    plan: str = Field(default="free")
+    onboarded_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True)))
 
 
 @event.listens_for(Asset, "before_insert")

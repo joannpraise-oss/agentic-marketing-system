@@ -88,9 +88,16 @@ def upload_asset(
     return f"{base_url}/storage/v1/object/public/{BUCKET}/{path}"
 
 
-def upload_product_photo(data: bytes, *, sleep: Callable[[float], None] | None = None) -> str:
-    """Upload a prepared JPEG to the private product-photos bucket; returns its path in the bucket."""
-    path = f"{uuid.uuid4().hex}.jpg"
+def upload_product_photo(
+    data: bytes, *, owner_id: str | None = None, sleep: Callable[[float], None] | None = None
+) -> str:
+    """Upload a prepared JPEG to the private product-photos bucket; returns its path in the bucket.
+
+    A signed-in user's photo goes in their own folder (<user id>/<uuid>.jpg), so a run can be
+    limited to its own user's photos.
+    """
+    name = f"{uuid.uuid4().hex}.jpg"
+    path = f"{owner_id}/{name}" if owner_id else name
     _upload(PRODUCT_PHOTO_BUCKET, path, data, "image/jpeg", sleep=sleep)
     return path
 

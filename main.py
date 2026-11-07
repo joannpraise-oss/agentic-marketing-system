@@ -7,6 +7,7 @@ from core.errors import register_error_handlers
 from core.log_config import configure_logging
 from core.middleware import request_logging
 from db.database import create_tables, engine
+from routers.account import router as account_router
 from routers.campaign import router
 from routers.creative import router as creative_router
 from services.storage import check_supabase_url
@@ -29,15 +30,17 @@ app.middleware("http")(request_logging)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "https://agentic-marketing-ui.vercel.app", "https://brkeven.com", "https://www.brkeven.com", "https://app.brkeven.com"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
+    # The login token travels in the Authorization header, not a cookie, so no credentials mode.
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID", "Retry-After"],
 )
 register_error_handlers(app)
 
 app.include_router(router)
 app.include_router(creative_router)
+app.include_router(account_router)
 
 
 @app.get("/")

@@ -7,8 +7,11 @@ from typing import Callable
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlmodel import Session
 
+from core import quota
+from core.auth import CurrentUser
 from core.errors import CONTENT_FILTERED_MESSAGE
 from core.placeholders import needs_input
+from core.rate_limit import rate_limit
 from core.spend import check_spend_caps
 from db.database import get_session
 from db.models import Asset
@@ -20,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 COST_PRECISION = Decimal("0.0001")  # Asset.cost_usd is Numeric(10, 4)
+PHOTO_NOT_FOUND = "We can't find that product photo. Please upload it again."
 
 
 def _failure(exc: Exception) -> tuple[str, str]:
@@ -67,7 +71,7 @@ def _product_image_generator(photo_path: str) -> Callable[[str], higgsfield.Gene
     try:
         reference_url = storage.create_signed_url(storage.PRODUCT_PHOTO_BUCKET, photo_path)
     except storage.StorageObjectNotFound:
-        raise product_photo.ProductPhotoError("We can't find that product photo. Please upload it again.") from None
+        raise product_photo.ProductPhotoError(PHOTO_NOT_FOUND) from None
     return lambda prompt: higgsfield.generate_product_image(prompt, reference_url)
 
 
@@ -106,16 +110,31 @@ def _check_labels(
 
 # Plain `def` (not async): every step blocks, so FastAPI runs this in its threadpool.
 @router.post("/creative/generate")
-def generate_creatives(data: CreativeRequest, session: Session = Depends(get_session)):
+def generate_creatives(
+    data: CreativeRequest,
+    session: Session = Depends(get_session),
+    user: CurrentUser = Depends(rate_limit("generate")),
+):
+    with quota.one_run_per_user(user.id):
+        return _generate(data, session, user)
+
+
+def _generate(data: CreativeRequest, session: Session, user: CurrentUser) -> dict:
     has_photo = data.product_photo_path is not None
+    # Another user's photo is reported as missing, so its existence isn't revealed.
+    if has_photo and not data.product_photo_path.startswith(f"{user.id}/"):
+        raise product_photo.ProductPhotoError(PHOTO_NOT_FOUND)
+    count = creative.creative_count(data)
+    profile = quota.get_or_create_profile(session, user)
+    quota.check_free_quota(profile, count)  # before the spend caps, so a used-up quota gets its own message
+
     image_cost = higgsfield.estimate_product_image_cost() if has_photo else higgsfield.estimate_cost()
     # Nothing is spent before this check: planning is covered by a reserve, images by the estimate.
-    count = creative.creative_count(data)
     read_cost = label_check.RESERVE_USD if has_photo else Decimal("0")
     check_cost = label_check.CHECK_RESERVE_USD if has_photo else Decimal("0")
     # With a photo: a label check per image (locate + up to two reads), plus one read of the photo
     # itself if it was never read.
-    check_spend_caps(session, (image_cost + check_cost) * count + read_cost + creative.PLANNING_RESERVE_USD)
+    check_spend_caps(session, (image_cost + check_cost) * count + read_cost + creative.PLANNING_RESERVE_USD, user.id)
 
     # Signed before planning, so a bad photo path costs nothing.
     generate = _product_image_generator(data.product_photo_path) if has_photo else higgsfield.generate_image
@@ -132,7 +151,7 @@ def generate_creatives(data: CreativeRequest, session: Session = Depends(get_ses
         # The reserve assumed RESERVE_PROMPT_CHARS per prompt; re-check if the real prompts cost more.
         real = sum(higgsfield.product_image_cost(item.prompt) for item in plan.items)
         if real > image_cost * count:
-            check_spend_caps(session, real + check_cost * count + planning_cost + reference_cost)
+            check_spend_caps(session, real + check_cost * count + planning_cost + reference_cost, user.id)
     test_group_id = uuid.uuid4().hex if data.creative_test else None
     test_mode = ("varied_format" if data.vary_format else "fixed_format") if data.creative_test else None
 
@@ -166,6 +185,7 @@ def generate_creatives(data: CreativeRequest, session: Session = Depends(get_ses
     assets = []
     for (item, image, url, _), check in zip(paid, checks):
         asset = Asset(
+            user_id=user.id,
             campaign_brief=data.brief,
             kind="image",
             prompt=item.prompt,
@@ -196,6 +216,8 @@ def generate_creatives(data: CreativeRequest, session: Session = Depends(get_ses
         session.add(asset)
         assets.append(asset)
     if assets:
+        # Only images the user actually got (stored, with a link) use up free images.
+        quota.record_saved_images(session, user.id, sum(1 for a in assets if a.file_url))
         session.commit()
         for asset in assets:
             session.refresh(asset)
@@ -231,6 +253,8 @@ def generate_creatives(data: CreativeRequest, session: Session = Depends(get_ses
         "assets": [_asset_out(asset) for asset in drafts],
         "failed_count": len(failed),
         "failed": failed,
+        # So the Create tab can update "images left" without another /me call.
+        "free_images": {"used": profile.free_images_used, "limit": quota.free_images_limit()},
     }
 
 
@@ -244,7 +268,7 @@ def _asset_out(asset: Asset) -> dict:
 
 # Plain `def`: reading the upload, Pillow and the storage call all block.
 @router.post("/creative/product-photo")
-def upload_product_photo(file: UploadFile = File(...)):
+def upload_product_photo(file: UploadFile = File(...), user: CurrentUser = Depends(rate_limit("upload"))):
     """Convert and store a product photo in the private bucket; returns its path for /creative/generate.
 
     Fixable problems (format, file size) are fixed; quality concerns come back as warnings, not errors.
@@ -253,7 +277,7 @@ def upload_product_photo(file: UploadFile = File(...)):
     if len(data) >= product_photo.MAX_UPLOAD_BYTES:
         raise product_photo.ProductPhotoError("The file is over 50 MB. Please upload a smaller photo.")
     photo = product_photo.prepare_product_photo(data)
-    path = storage.upload_product_photo(photo.data)
+    path = storage.upload_product_photo(photo.data, owner_id=str(user.id))
     logger.info(
         "Stored product photo %s (%sx%s, %.1f KB, warnings=%s)",
         path, photo.width, photo.height, len(photo.data) / 1024, [w.code for w in photo.warnings],

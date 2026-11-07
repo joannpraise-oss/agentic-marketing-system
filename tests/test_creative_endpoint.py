@@ -9,6 +9,7 @@ from core.errors import CONTENT_FILTERED_MESSAGE
 from core.placeholders import PlaceholdersRemainError
 from db.models import Asset
 from services import creative, higgsfield, label_check, storage
+from tests.conftest import TEST_USER
 from tests.test_asset_model import make_asset
 from tests.test_creative import make_item, make_plan
 
@@ -145,7 +146,7 @@ def test_spend_cap_blocks_before_any_spend(client, engine, mocks):
 
 # --- physical_product runs with a product photo ---
 
-PHOTO = "f51db36f3c08442daae2a6325a563aac.jpg"
+PHOTO = f"{TEST_USER.id}/f51db36f3c08442daae2a6325a563aac.jpg"
 SIGNED = f"https://proj.supabase.co/storage/v1/object/sign/product-photos/{PHOTO}?token=SECRET-TOKEN"
 LABEL = (
     " The product label reads exactly «Acme» with the apostrophe. Keep all label text exactly as in the "

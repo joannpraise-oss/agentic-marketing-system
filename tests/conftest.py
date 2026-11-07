@@ -1,4 +1,5 @@
 import os
+import uuid
 from types import SimpleNamespace
 
 # Must run before any app module is imported: no real DB, no real OpenAI, no tracing, no .env.
@@ -9,6 +10,8 @@ os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["OPENAI_API_KEY"] = "sk-test-not-real"
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 os.environ["LANGSMITH_TRACING"] = "false"
+# Endpoint tests make many images per user; tests/test_quota.py sets the real default itself.
+os.environ["FREE_IMAGES_PER_USER"] = "1000"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,8 +20,25 @@ from sqlmodel import Session, SQLModel, create_engine
 
 import services.analysis as analysis_module
 import services.creative as creative_module
+from core import quota
+from core.auth import CurrentUser, current_user
+from core.rate_limit import limiter
 from db.database import get_session
 from main import app
+
+# Every `client` request is signed in as this user, unless a test removes the override.
+TEST_USER = CurrentUser(id=uuid.UUID("3f2b8c1e-5d4a-4e6b-9c7d-1a2b3c4d5e6f"), email="founder@example.com")
+OTHER_USER_ID = uuid.UUID("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d")
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits():
+    """Rate-limit counts and the one-run-per-user lock are module state: start every test clean."""
+    limiter.reset()
+    quota._active_runs.clear()
+    yield
+    limiter.reset()
+    quota._active_runs.clear()
 
 
 
@@ -40,6 +60,7 @@ def client(engine):
             yield session
 
     app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[current_user] = lambda: TEST_USER
     # raise_server_exceptions=False: unhandled errors become real 500 responses, as in production.
     with TestClient(app, raise_server_exceptions=False) as test_client:
         yield test_client

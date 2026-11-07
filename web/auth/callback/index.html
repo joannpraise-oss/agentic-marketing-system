@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signing in · Brkeven</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main class="auth">
+  <h1 id="title">Signing you in…</h1>
+  <p class="message" id="message" role="status"></p>
+</main>
+<script type="module">
+  // Both the email-confirmation link and the return from Google land here with ?code=...
+  // supabase-js exchanges it for a session as the client loads.
+  import { api } from "/lib/api.js";
+  import { supabase } from "/lib/supabase.js";
+
+  const params = new URLSearchParams(location.search);
+  const { data } = await supabase.auth.getSession();
+
+  if (!data.session) {
+    // A confirmation link opened in another browser can't finish the exchange, but the email is
+    // still confirmed, so signing in works.
+    document.getElementById("title").textContent = params.get("error") ? "That link didn’t work" : "Email confirmed";
+    const message = document.getElementById("message");
+    message.innerHTML = params.get("error")
+      ? 'The link has expired or was already used. <a href="/sign-in/">Sign in</a> or ask for a new one.'
+      : 'Your email is confirmed. <a href="/sign-in/">Sign in to continue</a>.';
+  } else {
+    const me = await api("/me");
+    location.replace(me.ok && !me.body.onboarded ? "/welcome/" : "/create/");
+  }
+</script>
+</body>
+</html>

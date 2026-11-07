@@ -1,5 +1,7 @@
 import os
+import uuid
 from decimal import Decimal
+from typing import Optional
 
 from sqlalchemy import func
 from sqlmodel import Session, select
@@ -9,6 +11,7 @@ from db.models import Asset, utcnow
 
 DEFAULT_MAX_RUN_COST_USD = "0.50"
 DEFAULT_MAX_DAILY_COST_USD = "5.00"
+DEFAULT_MAX_USER_DAILY_COST_USD = "1.00"
 
 
 def max_run_cost() -> Decimal:
@@ -19,7 +22,11 @@ def max_daily_cost() -> Decimal:
     return Decimal(os.getenv("MAX_DAILY_COST_USD", DEFAULT_MAX_DAILY_COST_USD))
 
 
-def check_spend_caps(session: Session, run_cost: Decimal) -> None:
+def max_user_daily_cost() -> Decimal:
+    return Decimal(os.getenv("MAX_USER_DAILY_COST_USD", DEFAULT_MAX_USER_DAILY_COST_USD))
+
+
+def check_spend_caps(session: Session, run_cost: Decimal, user_id: Optional[uuid.UUID] = None) -> None:
     """Raise SpendCapError before a generation is started or paid for.
 
     Must do:
@@ -47,3 +54,12 @@ def check_spend_caps(session: Session, run_cost: Decimal) -> None:
 
     if spent_today + run_cost > max_daily_cost():
       raise SpendCapError("daily")
+
+    # 3. This user's own spend today plus this run over their daily cap?
+    if user_id is not None:
+        spent_by_user = session.exec(
+            select(func.coalesce(func.sum(Asset.cost_usd), 0))
+            .where(Asset.created_at >= start_of_day, Asset.user_id == user_id)
+        ).one()
+        if spent_by_user + run_cost > max_user_daily_cost():
+            raise SpendCapError("user_daily")

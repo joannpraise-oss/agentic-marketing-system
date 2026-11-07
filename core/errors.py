@@ -22,6 +22,17 @@ CONTENT_FILTERED_MESSAGE = (
 
 DEFAULT_RETRY_AFTER = 30
 
+SPEND_CAP_MESSAGES = {
+    "run": "This run has reached its spend limit.",
+    "daily": "The daily spend limit has been reached. Please try again tomorrow.",
+    "user_daily": "You’ve reached today’s limit for your account. Please try again tomorrow.",
+}
+
+AUTH_MESSAGES = {
+    "auth_required": "Please sign in.",
+    "auth_invalid": "Your session has expired. Please sign in again.",
+}
+
 
 class SpendCapError(Exception):
     """A generation would push spend past a cap. `scope` is "run" or "daily"."""
@@ -29,6 +40,37 @@ class SpendCapError(Exception):
     def __init__(self, scope: str):
         super().__init__(f"{scope} spend cap reached")
         self.scope = scope
+
+
+class AuthError(Exception):
+    """No usable login token. `code` is "auth_required" (none sent) or "auth_invalid"."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class AuthUnavailableError(Exception):
+    """Supabase's signing keys couldn't be fetched, so no token can be checked."""
+
+
+class FreeQuotaError(Exception):
+    """A run would make more images than the user's free quota has left."""
+
+    def __init__(self, remaining: int, count: int):
+        super().__init__(f"free quota: {remaining} left, run makes {count}")
+        self.remaining = remaining
+        self.count = count
+
+
+class RateLimitedError(Exception):
+    def __init__(self, retry_after: int):
+        super().__init__(f"rate limited; retry after {retry_after}s")
+        self.retry_after = retry_after
+
+
+class RunInProgressError(Exception):
+    """The user already has a generate run going."""
 
 
 def error_response(
@@ -80,11 +122,43 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(SpendCapError)
     async def spend_cap(request: Request, exc: SpendCapError):
         # 402, not 429: retrying will not help until the cap (or the day) resets.
-        message = (
-            "This run has reached its spend limit." if exc.scope == "run"
-            else "The daily spend limit has been reached. Please try again tomorrow."
-        )
+        message = SPEND_CAP_MESSAGES.get(exc.scope, SPEND_CAP_MESSAGES["daily"])
         return error_response(request, 402, "spend_cap_reached", message, scope=exc.scope)
+
+    @app.exception_handler(AuthError)
+    async def auth_error(request: Request, exc: AuthError):
+        message = AUTH_MESSAGES.get(exc.code, AUTH_MESSAGES["auth_invalid"])
+        return error_response(request, 401, exc.code, message, headers={"WWW-Authenticate": "Bearer"})
+
+    @app.exception_handler(AuthUnavailableError)
+    async def auth_unavailable(request: Request, exc: AuthUnavailableError):
+        return error_response(
+            request, 503, "auth_unavailable", "Sign-in is temporarily unavailable. Please try again shortly.",
+            headers={"Retry-After": str(DEFAULT_RETRY_AFTER)},
+        )
+
+    @app.exception_handler(FreeQuotaError)
+    async def free_quota_used(request: Request, exc: FreeQuotaError):
+        if exc.remaining == 0:
+            message = "You’ve used your free images. Thanks for trying Brkeven!"
+        else:
+            images = "image" if exc.remaining == 1 else "images"
+            message = (f"You have {exc.remaining} free {images} left, and this run makes {exc.count}. "
+                       "Pick fewer angles.")
+        return error_response(request, 402, "free_quota_used", message, remaining=exc.remaining)
+
+    @app.exception_handler(RateLimitedError)
+    async def rate_limited(request: Request, exc: RateLimitedError):
+        return error_response(
+            request, 429, "rate_limited", "Too many requests. Please wait a moment and try again.",
+            headers={"Retry-After": str(exc.retry_after)},
+        )
+
+    @app.exception_handler(RunInProgressError)
+    async def run_in_progress(request: Request, exc: RunInProgressError):
+        return error_response(
+            request, 409, "run_in_progress", "Your last run is still going. Wait for it to finish, then try again."
+        )
 
     @app.exception_handler(ProductPhotoError)
     async def invalid_product_photo(request: Request, exc: ProductPhotoError):

@@ -83,9 +83,10 @@ class CreativeRequest(BaseModel):
     # overlay: the image leaves clean negative space and the text is added later (editable, free).
     # rendered: the model draws the text into the image (short text only; checked after generation).
     text_mode: TextMode = "overlay"
-    # From POST /creative/product-photo. That endpoint's random names are the only ones allowed,
-    # so only photos it has cleaned (no EXIF/GPS) can reach the image model.
-    product_photo_path: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{32}\.jpg$")
+    # From POST /creative/product-photo: <user id>/<random>.jpg. That endpoint's random names are the
+    # only ones allowed, so only photos it has cleaned (no EXIF/GPS) can reach the image model. The
+    # generate endpoint also checks the folder is the caller's (older photos have none and are refused).
+    product_photo_path: Optional[str] = Field(default=None, pattern=r"^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)?[0-9a-f]{32}\.jpg$")
     # The product's real size, e.g. "8 fl oz spray bottle, about 7 in tall", so images show it to scale.
     product_size: Optional[str] = Field(default=None, max_length=MAX_PRODUCT_SIZE_CHARS)
 
