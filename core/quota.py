@@ -49,7 +49,12 @@ def check_free_quota(profile: Profile, count: int) -> None:
     Read the limit through free_images_limit(), not os.getenv, so tests can change it.
     tests/test_quota.py has the cases: `pytest tests/test_quota.py`.
     """
-    raise NotImplementedError("check_free_quota is yours to write: see the docstring")
+    if profile.plan != "free":
+        return None
+    remaining = max(0, free_images_limit() - profile.free_images_used)
+    if count > remaining:
+        raise FreeQuotaError(remaining=remaining, count=count)
+    return None
 
 
 def record_saved_images(session: Session, user_id: uuid.UUID, count: int) -> None:
