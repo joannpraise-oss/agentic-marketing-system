@@ -1,3 +1,4 @@
+import logging
 import os
 import threading
 import uuid
@@ -12,6 +13,8 @@ from core.auth import CurrentUser
 from core.errors import FreeQuotaError, RunInProgressError
 from db.models import Profile
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_FREE_IMAGES_PER_USER = 5
 
 
@@ -24,6 +27,8 @@ def get_or_create_profile(session: Session, user: CurrentUser) -> Profile:
     profile = session.get(Profile, user.id)
     if profile is not None:
         return profile
+    # The trigger is fail-open, so a profile missing here means it failed (or predates it).
+    logger.warning("Profile was missing for user %s; creating it (check the handle_new_user trigger)", user.id)
     session.add(Profile(user_id=user.id, email=user.email or ""))
     try:
         session.commit()

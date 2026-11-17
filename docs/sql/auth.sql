@@ -53,25 +53,36 @@ CREATE TABLE public.profiles (
   onboarded_at timestamptz                  -- NULL = Google user who hasn't seen the welcome card
 );
 
+-- Fail-open: if the profile can't be made, the account is still created and a warning goes to the
+-- Postgres logs (Supabase → Logs → Postgres, search "handle_new_user"). The backend then creates the
+-- missing profile on first use and logs "Profile was missing for user ..." on Railway.
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
-  is_email boolean := coalesce(NEW.raw_app_meta_data->>'provider', 'email') = 'email';
-  -- Only the email sign-up form sends marketing_opt_in; Google sign-ups answer on the welcome card.
-  opted_in boolean := is_email
-    AND coalesce((NEW.raw_user_meta_data->>'marketing_opt_in')::boolean, false);
+  is_email boolean;
+  opted_in boolean;
 BEGIN
-  INSERT INTO public.profiles (user_id, email, name, marketing_opt_in, marketing_opt_in_at, onboarded_at)
-  VALUES (
-    NEW.id,
-    NEW.email,
-    nullif(left(trim(coalesce(NEW.raw_user_meta_data->>'name',
-                              NEW.raw_user_meta_data->>'full_name')), 100), ''),
-    opted_in,
-    CASE WHEN opted_in THEN now() END,
-    CASE WHEN is_email THEN now() END
-  )
-  ON CONFLICT (user_id) DO NOTHING;
+  BEGIN
+    is_email := coalesce(NEW.raw_app_meta_data->>'provider', 'email') = 'email';
+    -- Only the email sign-up form sends marketing_opt_in; Google sign-ups answer on the welcome card.
+    -- Only a JSON true opts in: false, "true", "yes", null or anything else is false, never an error.
+    opted_in := is_email AND coalesce(NEW.raw_user_meta_data->'marketing_opt_in' = 'true'::jsonb, false);
+
+    INSERT INTO public.profiles (user_id, email, name, marketing_opt_in, marketing_opt_in_at, onboarded_at)
+    VALUES (
+      NEW.id,
+      NEW.email,
+      nullif(left(trim(coalesce(NEW.raw_user_meta_data->>'name',
+                                NEW.raw_user_meta_data->>'full_name')), 100), ''),
+      opted_in,
+      CASE WHEN opted_in THEN now() END,
+      CASE WHEN is_email THEN now() END
+    )
+    ON CONFLICT (user_id) DO NOTHING;
+  EXCEPTION WHEN OTHERS THEN
+    -- The user id only: no email in the logs.
+    RAISE WARNING 'handle_new_user: no profile for user %: % (SQLSTATE %)', NEW.id, SQLERRM, SQLSTATE;
+  END;
   RETURN NEW;
 END $$;
 

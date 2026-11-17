@@ -75,20 +75,27 @@ def test_default_limit_is_five(monkeypatch):
     assert quota.free_images_limit() == 5
 
 
-def test_missing_profile_is_created_without_opt_in(engine):
+def test_missing_profile_is_created_without_opt_in(engine, caplog):
     with Session(engine) as session:
         made = quota.get_or_create_profile(session, TEST_USER)
+
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert [r.getMessage() for r in warnings] == [
+            f"Profile was missing for user {TEST_USER.id}; creating it (check the handle_new_user trigger)"
+        ]
+        assert TEST_USER.email not in caplog.text  # the id identifies them; the email stays out of logs
 
         assert (made.email, made.free_images_used, made.plan) == ("founder@example.com", 0, "free")
         assert made.marketing_opt_in is False
         assert made.onboarded_at is None  # so the welcome card asks about updates
 
 
-def test_existing_profile_is_returned(engine):
+def test_existing_profile_is_returned_without_a_warning(engine, caplog):
     add_profile(engine, used=2)
 
     with Session(engine) as session:
         assert quota.get_or_create_profile(session, TEST_USER).free_images_used == 2
+    assert "Profile was missing" not in caplog.text
 
 
 def test_saved_images_are_added_in_the_open_transaction(engine):
