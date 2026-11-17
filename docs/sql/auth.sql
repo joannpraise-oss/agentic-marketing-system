@@ -90,10 +90,17 @@ CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
+-- Fail-open like handle_new_user: an error here never blocks the email change itself.
 CREATE OR REPLACE FUNCTION public.handle_user_email_change()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
-  UPDATE public.profiles SET email = NEW.email WHERE user_id = NEW.id;
+  BEGIN
+    UPDATE public.profiles SET email = NEW.email WHERE user_id = NEW.id;
+  EXCEPTION WHEN OTHERS THEN
+    -- The user id only: no email in the logs.
+    RAISE WARNING 'handle_user_email_change: profile email not updated for user %: % (SQLSTATE %)',
+      NEW.id, SQLERRM, SQLSTATE;
+  END;
   RETURN NEW;
 END $$;
 
