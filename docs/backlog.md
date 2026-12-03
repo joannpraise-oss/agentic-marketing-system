@@ -99,3 +99,22 @@ keyed by a hash of the email rather than the email itself.
   is a separate decision.
 - Matters most once paid plans exist; until then the global and per-user daily
   caps limit what it can cost.
+
+## Caption and Create-form fixes from the first live test (2026-12-02)
+
+- **Em dashes in captions.** Captions still come back with "—". Enforce it in code:
+  replace or reject em dashes in caption, alt text and FAQ after generation, rather
+  than relying on the prompt.
+- **Generic captions with off-brand emojis.** Captions read as boilerplate and add
+  emojis that don't fit the brand voice. Tie the caption to the brief, offer and
+  voice, and only use emojis when the voice calls for them.
+- **On-image text leaking into the caption.** When on-image text runs over 5 words
+  (the rendered limit), the overflow ends up in the caption. Keep the two separate:
+  the caption never repeats or continues the on-image text.
+- **The form requires 5 fields; only the brief should be required.** Brand name,
+  offer, audience and voice are required today (`Brand` in `schemas/creative.py`
+  and the Create tab). Make them optional and let the planner infer what's missing
+  from the brief.
+- **The 60-character angle limit.** Replace the free-text angle box with suggested
+  angle chips (generated from the brief) plus a type-your-own option, capped at 5
+  angles. Revisit `MAX_ANGLE_CHARS` once angles mostly come from chips.
